@@ -6,7 +6,7 @@ const STAGES = [
   ["01", "LOOK", "GPT-5.6 blind visual survey"],
   ["02", "CHECK", "Independent crash + 311 evidence"],
   ["03", "FIX", "Costed, grant-matched interventions"],
-  ["04", "ACT", "Resident letter ready to send"],
+  ["04", "ACT", "Resident draft for review"],
 ];
 
 function Icon({ name }) {
@@ -110,10 +110,20 @@ export default function App() {
   const [error, setError] = useState("");
   const [remodeled, setRemodeled] = useState(false);
   const [panel, setPanel] = useState("findings");
+  const [draft, setDraft] = useState({ letter: "", post: "" });
   const [progress, setProgress] = useState(0);
   const [copied, setCopied] = useState("");
   const [telemetry, setTelemetry] = useState([]);
   const [exportStatus, setExportStatus] = useState("");
+
+  function showBrief(payload) {
+    setData(payload);
+    setDraft({ letter: payload.advocacy?.letter || "", post: payload.advocacy?.post || "" });
+    setPanel("findings");
+    setCopied("");
+    setProgress(4);
+    setTelemetry(payload.meta?.telemetry || []);
+  }
 
   useEffect(() => {
     fetch("/api/demo")
@@ -121,7 +131,7 @@ export default function App() {
         if (!response.ok) throw new Error("Could not load the judge-mode sample.");
         return response.json();
       })
-      .then((payload) => { setData(payload); setProgress(4); setTelemetry(payload.meta?.telemetry || []); })
+      .then(showBrief)
       .catch((loadError) => setError(loadError.message))
       .finally(() => setLoading(false));
   }, []);
@@ -178,9 +188,7 @@ export default function App() {
           }
         };
       });
-      setData(payload);
-      setProgress(4);
-      setTelemetry(payload.meta?.telemetry || []);
+      showBrief(payload);
     } catch (analysisError) {
       setError(analysisError.message);
     } finally {
@@ -199,9 +207,12 @@ export default function App() {
     [data],
   );
   const latestCrash = data?.crashes?.[0];
+  const hasCrashes = data?.availability?.crashes !== false;
+  const hasReports = data?.availability?.reports311 !== false;
+  const hasVision = data?.availability?.vision !== false;
   const locationTitle = data?.location?.shortLabel || data?.location?.query || "16th St & Mission St";
-  const mailto = data?.civic?.email
-    ? `mailto:${data.civic.email}?subject=${encodeURIComponent(`Street safety request: ${locationTitle}`)}&body=${encodeURIComponent(data.advocacy?.letter || "")}`
+  const mailto = data?.civic?.email && draft.letter.trim()
+    ? `mailto:${data.civic.email}?subject=${encodeURIComponent(`Street safety request: ${locationTitle}`)}&body=${encodeURIComponent(draft.letter)}`
     : "";
 
   const downloadPostcard = async () => {
@@ -304,9 +315,9 @@ export default function App() {
             </section>
 
             <section className="metric-grid" id="evidence">
-              <article className="metric danger"><small>RECORDED FATALITIES</small><strong>{data.summary?.fatalCount || 0}</strong><span>within 100 m in returned records</span></article>
-              <article className="metric"><small>INJURY CRASH RECORDS</small><strong>{data.summary?.crashCount || 0}</strong><span>{data.summary?.pedestrianCrashCount || 0} involving pedestrians</span></article>
-              <article className="metric"><small>VISUAL FINDINGS</small><strong>{data.findings?.length || 0}</strong><span>{data.summary?.confirmedCount || 0} independently confirmed</span></article>
+              <article className="metric danger"><small>FATAL CRASH RECORDS</small><strong>{hasCrashes ? data.summary?.fatalCount : "—"}</strong><span>{hasCrashes ? "within 100 m in returned records" : "Crash records unavailable"}</span></article>
+              <article className="metric"><small>INJURY CRASH RECORDS</small><strong>{hasCrashes ? data.summary?.crashCount : "—"}</strong><span>{hasCrashes ? `${data.summary?.pedestrianCrashCount} involving pedestrians` : "Crash records unavailable"}</span></article>
+              <article className="metric"><small>VISUAL FINDINGS</small><strong>{hasVision ? data.findings?.length : "—"}</strong><span>{hasVision ? `${data.summary?.confirmedCount} with a topic match` : "Image review unavailable"}</span></article>
               <article className="metric accent"><small>PLANNED INVESTMENT</small><strong>{data.fixes?.length || 0}</strong><span>grant-matched street fixes</span></article>
             </section>
 
@@ -355,16 +366,33 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="letter-card">
-                    <div className="letter-heading"><div><span>READY TO SEND · DISTRICT {data.civic?.district || "—"}</span><h3>Letter to {data.civic?.supervisor ? `Supervisor ${data.civic.supervisor.split(" ").at(-1)}` : "your Supervisor"}</h3></div><button onClick={() => copyText(data.advocacy?.letter || "", "letter")}><Icon name="copy" />{copied === "letter" ? "Copied" : "Copy"}</button></div>
-                    <pre>{data.advocacy?.letter}</pre>
-                    {mailto && <a className="email-letter-button" href={mailto}><Icon name="mail" />Open addressed email to {data.civic.supervisor}</a>}
-                    <div className="social-post"><div><span>NEIGHBOR POST · {data.advocacy?.post?.length || 0}/280</span><button onClick={() => copyText(data.advocacy?.post || "", "post")}>{copied === "post" ? "Copied" : "Copy post"}</button></div><p>{data.advocacy?.post}</p></div>
+                    <div className="letter-heading">
+                      <div><span>{data.meta?.demo ? "SAMPLE DRAFT" : "REVIEW DRAFT"} · DISTRICT {data.civic?.district || "—"}</span>
+                        <h3>Letter to {data.civic?.supervisor ? `Supervisor ${data.civic.supervisor.split(" ").at(-1)}` : "your Supervisor"}</h3>
+                      </div>
+                      <button disabled={!draft.letter.trim()} onClick={() => copyText(draft.letter, "letter")}><Icon name="copy" />{copied === "letter" ? "Copied" : "Copy"}</button>
+                    </div>
+                    <p className="draft-note">
+                      {data.meta?.demo ? "This example uses historical sample text. " : ""}
+                      Check the facts and recipient, add your own experience and sign in your own words.
+                      Edits stay in this tab until you load another result. Only your email app can send the letter.
+                    </p>
+                    <textarea aria-label="Letter draft" rows={16} value={draft.letter}
+                      onChange={(event) => setDraft({ ...draft, letter: event.target.value })} />
+                    {mailto && <a className="email-letter-button" href={mailto}><Icon name="mail" />Open draft in email to {data.civic.supervisor}</a>}
+                    <div className="social-post">
+                      <div><span>NEIGHBOR POST · {draft.post.length}/280</span>
+                        <button disabled={!draft.post.trim()} onClick={() => copyText(draft.post, "post")}>{copied === "post" ? "Copied" : "Copy post"}</button>
+                      </div>
+                      <textarea aria-label="Neighbor post draft" rows={4} maxLength={280} value={draft.post}
+                        onChange={(event) => setDraft({ ...draft, post: event.target.value })} />
+                    </div>
                   </div>
                 )}
               </div>
 
               <aside className="evidence-panel">
-                <div className="aside-heading"><span>WHY THIS MATTERS</span><h3>Independent signals,<br />one urgent pattern.</h3></div>
+                <div className="aside-heading"><span>REVIEW THE EVIDENCE</span><h3>What supports this request?</h3></div>
                 {latestCrash && (
                   <article className="record-card fatal-record">
                     <div className="record-icon">!</div>
@@ -373,7 +401,10 @@ export default function App() {
                 )}
                 <article className="firewall-card">
                   <Icon name="shield" />
-                  <div><span>THE TRUST FIREWALL</span><p>GPT-5.6 inspected only street-level and satellite imagery. Crash, 311, district, legislative, and geometry records were introduced afterward.</p></div>
+                  <div><span>THE TRUST FIREWALL</span><p>{!hasVision
+                    ? "Image review was unavailable. No visual findings were used in the draft."
+                    : data.meta?.demo ? "This sample uses illustrative visual findings and recorded public data."
+                      : "The image review had no access to city records. A later topic match cannot establish a cause."}</p></div>
                 </article>
                 {data.civic && (
                   <article className="official-card">
@@ -381,13 +412,15 @@ export default function App() {
                     <h4>Supervisor {data.civic.supervisor}</h4>
                     <p>District {data.civic.district} · {data.civic.phone}</p>
                     <small>District data verified {formatDate(data.civic.dataAsOf)}</small>
-                    <div><a href={data.civic.rosterUrl} target="_blank" rel="noreferrer">Official roster <Icon name="external" /></a>{mailto && <a href={mailto}>Draft email <Icon name="mail" /></a>}</div>
+                    <div><a href={data.civic.rosterUrl} target="_blank" rel="noreferrer">Official roster <Icon name="external" /></a></div>
                   </article>
                 )}
                 <div className="source-list">
-                  <div><span className="source-logo ds">SF</span><div><strong>DataSF</strong><small>{data.crashes?.length || 0} crash · {data.reports311?.length || 0} relevant 311 records</small></div><b>LIVE</b></div>
+                  <div><span className="source-logo ds">SF</span><div><strong>DataSF</strong><small>
+                    {hasCrashes ? `${data.crashes.length} crash records` : "Crash records unavailable"} · {hasReports ? `${data.reports311.length} relevant 311 reports` : "311 unavailable"}
+                  </small></div><b>{data.meta?.demo ? "SAMPLE" : data.meta?.cached ? "CACHED" : "SF"}</b></div>
                   <div><span className="source-logo osm">◇</span><div><strong>OpenStreetMap</strong><small>Roads, buildings, signals, crossings</small></div><b>ODbL</b></div>
-                  <div><span className="source-logo ai">✦</span><div><strong>OpenAI</strong><small>{data.meta?.model || "gpt-5.6"} blind survey + writing</small></div><b>AI</b></div>
+                  <div><span className="source-logo ai">✦</span><div><strong>Draft source</strong><small>{data.meta?.demo ? "Historical sample" : data.advocacy?.generatedBy === "deterministic fallback" ? "Default selection" : "Model-selected focus"} · editable text</small></div><b>ACT</b></div>
                 </div>
                 <section className="paper-trail">
                   <div className="paper-trail-heading"><span>LEGISLATIVE PAPER TRAIL</span><b>{data.legislative?.records?.length || 0} MATCHES</b></div>
@@ -402,7 +435,7 @@ export default function App() {
                   <em>{data.legislative?.disclosure}</em>
                 </section>
                 {data.warnings?.length > 0 && <div className="warning-stack"><span>TRANSPARENCY NOTICES</span>{data.warnings.map((warning, index) => <p key={`${warning}-${index}`}>{warning}</p>)}</div>}
-                <button className="action-button" onClick={() => setPanel("letter")}>Open ready-to-send letter <Icon name="arrow" /></button>
+                <button className="action-button" onClick={() => setPanel("letter")}>Review and edit drafts <Icon name="arrow" /></button>
               </aside>
             </section>
           </>

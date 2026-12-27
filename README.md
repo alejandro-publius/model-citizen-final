@@ -4,11 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js 20+](https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white)](package.json)
 
-Type any San Francisco intersection. GPT-5.6 surveys street-level and north-up satellite
-imagery behind a blind-data firewall; crash, 311, district, and legislative records then
-corroborate the result. The real street is rebuilt as an explorable 3D miniature, one
-toggle applies priced grant-matched fixes, and an addressed resident letter opens in the
-correct Supervisor's email channel.
+Type any San Francisco intersection. GPT-5.6 surveys available street-level and satellite
+imagery without seeing city records. Model Citizen compares its observations with nearby
+crash and 311 records, then shows the district office and legislative history. Residents
+can explore a 3D street model, preview priced interventions and edit a draft before
+opening it in their own email app.
 
 ![Model Citizen judge-mode result for 16th St & Mission St: evidence metrics, the LOOK/CHECK/FIX/ACT pipeline feed, and the intersection brief](docs/screenshot-intersection-result.png)
 
@@ -32,7 +32,7 @@ intersection search
     ├── LOOK   GPT-5.6 blind vision pass (images only)
     ├── CHECK  whole-word code matcher → CONFIRMED / CANDIDATE / REPORTED
     ├── FIX    deterministic cost + grant rules
-    ├── ACT    GPT-5.6 addressed resident letter + social post
+    ├── ACT    GPT-5.6 selects a focus and question → editable drafts
     └── Three.js real-street diorama → TODAY / PROPOSED
 ```
 
@@ -44,8 +44,10 @@ than hiding partial-source failures.
 
 - A point-in-polygon lookup against DataSF's current Supervisor Districts dataset resolves
   the district and current officeholder. Contact details are linked to the official Board
-  roster, the letter names the Supervisor, and **Open addressed email** creates a populated
-  `mailto:` draft.
+  roster. **Take action** lets you check the recipient, edit the letter and post, and
+  add your own experience and signature. The email link uses your edited text.
+  Edits stay in browser memory until another result loads or you leave the page.
+  Model Citizen never sends a message.
 - A district leaderboard groups reversed street pairs under one canonical intersection
   and ranks returned injury-crash records with a published score: `12× fatal + 5× severe +
   2× pedestrian + crash count`. In judge mode, non-demo corners are visibly disabled;
@@ -77,7 +79,8 @@ Open [http://localhost:5173](http://localhost:5173). The app opens directly on a
 refreshed on July 21, 2026. The fixture deliberately omits licensed Street View and
 satellite pixels; its visual
 findings and advocacy copy are clearly disclosed as a representative cached judge-mode
-response. The API still exercises the full product shape, and the TODAY / PROPOSED toggle
+response. Its historical sample wording predates the live draft controls described below.
+Check the current recipient and evidence before using it. The TODAY / PROPOSED toggle
 adds visible crosswalk, bulb-out, and protected-bike-lane geometry.
 
 ## Live setup
@@ -105,7 +108,7 @@ DEMO_MODE=1 npm start
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DEMO_MODE` | No | `1` serves the complete sample for every analysis request |
-| `OPENAI_API_KEY` | Live AI only | Blind vision pass and advocacy writing |
+| `OPENAI_API_KEY` | Live AI only | Blind vision pass and draft planning |
 | `OPENAI_MODEL` | No | Defaults to `gpt-5.6` |
 | `GOOGLE_MAPS_KEY` | Live vision only | Four Street View headings + one Maps Static satellite image |
 | `DATASF_APP_TOKEN` | No | Optional Socrata token for higher public-data limits |
@@ -121,21 +124,36 @@ implementation. The docs state that `gpt-5.6` is the family alias routing to the
 `gpt-5.6-sol`; the app intentionally uses the alias and keeps it configurable through
 `OPENAI_MODEL`. Both AI stages use the Responses API with low reasoning effort:
 
-- **Stage 1:** four street-level inputs and optional north-up satellite context plus the
-  blind site-survey prompt. No location name,
-  crash record, complaint, or OSM tag is included.
-- **Stage 4:** the already-corroborated findings, up to 25 crash and 25 311 record excerpts,
-  up to 3 legislative matches, the record summary, fixes, costs, grants, civic contact, and
-  location are supplied for the letter and social post. Stage 4 is not firewalled: it runs
-  after corroboration and intentionally has full context to write a grounded letter.
+- **Stage 1** receives up to four street-level inputs, optional north-up satellite
+  context and the blind site-survey prompt. No location name, crash record, complaint
+  or OSM tag is included.
+- **Stage 4** receives eligible findings, proposed fixes, source availability, the record
+  summary, up to 25 crash and 25 311 excerpts and up to 3 legislative matches. It selects
+  one eligible finding ID (or `null` when none exist) and one question about timing,
+  accessibility or prior work. The server rejects extra fields and unknown selections.
 
 Both model stages retry malformed JSON once with a narrow correction instruction, then
 fall back without crashing. Record-only evidence remains visible as `REPORTED` even when
 Street View or the blind pass is unavailable.
 
-If either key is missing or an AI request fails, geometry and public records remain
-available, visual claims are omitted, and a deterministic grounded letter fallback is
-used. The UI never invents a successful AI result in live mode.
+### How live drafts use evidence
+
+The server writes both drafts from fixed text. When any finding has a topic match,
+the model chooses among those findings. Otherwise it can choose an image-only lead.
+It cannot insert prose or sign for a resident. Only recognized hazard
+labels appear in the draft. Other image findings are identified by zone. The server
+counts the complete returned records, distinguishes a failed query from zero results,
+and checks the selected finding's linked rows before naming a proposed fix, planning
+cost or possible grant. Image-only leads ask for field review.
+
+When model selection fails, the default planner uses the same rendering rules.
+Topic matches cannot establish the cause of a collision, prove an image observation
+or establish grant eligibility. A person still needs to check the underlying records
+and current site conditions.
+
+Run `node --test test/lastmile-grounding.test.js` for offline examples with invented
+claims, unrelated funding requests, missing sources and a match beyond the model's
+record excerpt. These tests check draft behavior using synthetic model replies.
 
 Official reference: [Using GPT-5.6](https://developers.openai.com/api/docs/guides/model-guidance?model=gpt-5.6).
 
@@ -206,8 +224,9 @@ Tests cover:
 - real HTTP requests against the Express app: malformed-query rejection, per-IP rate
   limiting, and forwarding a client's SSE disconnect into the analyzer's abort signal.
 
-The cache scores payload completeness, serializes writes per intersection, writes
-atomically, and will not replace a stronger existing payload with an empty or thinner one.
+The cache scores payload completeness, serializes writes per intersection and writes
+atomically. Within the same schema it keeps the stronger payload. Live schema 3
+supersedes older cached drafts that permitted free-form model text.
 
 ## Project structure
 
@@ -222,7 +241,7 @@ server/                  Express API and analysis pipeline
   fixes.js               intervention, cost, and grant rules
   osm.js                  Overpass client with fallback
   cache.js                non-empty, best-payload-wins JSON cache
-  lastmile.js             GPT-5.6 letter plus grounded fallback
+  lastmile.js             bounded model selection and resident draft rendering
 web/src/
   App.jsx                 search, evidence brief, findings, advocacy UI
   postcard.js            side-by-side 3D share-card exporter
@@ -264,8 +283,8 @@ from a restrained red base rim to green in the proposed state.
 
 ## Credits and license
 
-All code here is original and built during OpenAI Build Week. The OSM-derived 3D remodel
-layer is original to Model Citizen.
+The original Model Citizen demo was built during OpenAI Build Week. The resident draft
+controls were added later. The OSM-derived 3D remodel layer is original to Model Citizen.
 
 OpenStreetMap data is © OpenStreetMap contributors, ODbL. DataSF records are provided by
 the City and County of San Francisco. Street View content remains subject to Google's

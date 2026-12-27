@@ -288,14 +288,15 @@ main { width: min(1480px, 100%); margin: 0 auto; }
 .letter-heading h3 { margin: 5px 0 0; font-family: Georgia, serif; font-weight: 500; font-size: 25px; }
 .letter-heading button { border: 1px solid #bec9bf; background: white; height: 34px; padding: 0 12px; display: flex; align-items: center; gap: 7px; font-size: 8px; text-transform: uppercase; letter-spacing: .07em; cursor: pointer; }
 .letter-heading button .icon { width: 14px; }
-.letter-card pre { white-space: pre-wrap; font-family: Georgia, serif; font-size: 12px; line-height: 1.72; color: #465954; background: #fffdf8; border: 1px solid #d7dcd4; padding: 20px; margin: 0; }
+.draft-note { color: #465954; font-size: 12px; line-height: 1.55; }
+.letter-card textarea { display: block; width: 100%; resize: vertical; font-family: Georgia, serif; font-size: 16px; line-height: 1.72; color: #465954; background: #fffdf8; border: 1px solid #d7dcd4; padding: 20px; margin: 0; }
 .email-letter-button { min-height: 46px; margin-top: 12px; padding: 0 15px; background: var(--lime); color: var(--ink); display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 9px; font-weight: 800; letter-spacing: .05em; }
 .email-letter-button .icon { width: 15px; }
 .social-post { margin-top: 14px; padding: 15px; background: #e8eee4; border: 1px solid #c8d3c6; }
 .social-post > div { display: flex; justify-content: space-between; align-items: center; }
 .social-post span { color: var(--green); }
 .social-post button { border: 0; background: transparent; color: var(--green); font-size: 8px; cursor: pointer; }
-.social-post p { margin: 10px 0 0; font-size: 11px; line-height: 1.5; }
+.social-post textarea { margin-top: 10px; padding: 12px; line-height: 1.5; }
 
 footer { min-height: 90px; padding: 24px clamp(24px, 5vw, 80px); background: var(--navy); color: #b8c6c1; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 footer .brand { color: white; }

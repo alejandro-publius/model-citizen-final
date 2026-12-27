@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Live advocacy drafts use a model-selected focus and follow-up question. The server
+  derives counts and treatment requests from returned records and linked findings.
+- Residents can edit the letter and post locally before copying or opening an email
+  draft. The historical judge fixture is unchanged.
+
 ## [0.1.0] - 2026-09-07
 
 ### Added
