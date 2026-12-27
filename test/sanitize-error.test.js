@@ -36,6 +36,11 @@ test("pipeline never includes upstream error detail in the client payload", asyn
     cacheDirectory,
   });
 
+  assert.equal(payload.availability.crashes, false);
+  assert.equal(payload.availability.reports311, false);
+  assert.match(payload.advocacy.letter, /Crash records were unavailable/);
+  assert.match(payload.advocacy.letter, /311 reports were unavailable/);
+  assert.doesNotMatch(payload.advocacy.letter, /0 crash records|0 street-related reports/);
   const clientPayload = JSON.stringify(payload);
   assert.doesNotMatch(clientPayload, /super-secret-detail/);
   assert.ok(payload.warnings.includes("Official San Francisco data is temporarily unavailable."));

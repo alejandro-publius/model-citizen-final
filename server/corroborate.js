@@ -59,8 +59,9 @@ export function corroborate(observations = [], crashes = [], reports311 = []) {
 
     const evidenceCount = crashIndices.length + reportIndices.length;
     return {
-      id: `finding-${index + 1}`,
       ...observation,
+      // The join key for evidence and fixes belongs to CHECK, never to the model.
+      id: `finding-${index + 1}`,
       status: evidenceCount ? "CONFIRMED" : "CANDIDATE",
       evidence: { crashIndices, reportIndices },
       evidenceCount,

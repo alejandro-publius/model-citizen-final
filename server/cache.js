@@ -39,7 +39,11 @@ export function writeCache(query, payload, directory = path.resolve(".cache")) {
     if (payloadScore(payload) === 0) return false;
     await mkdir(directory, { recursive: true });
     const existing = await readCache(query, directory);
-    if (existing && payloadScore(existing) >= payloadScore(payload)) return false;
+    // A fuller draft from an obsolete schema must not pin that entry forever.
+    const oldVersion = existing?.meta?.schemaVersion ?? 0;
+    const newVersion = payload.meta?.schemaVersion ?? 0;
+    if (existing && (oldVersion > newVersion ||
+        (oldVersion === newVersion && payloadScore(existing) >= payloadScore(payload)))) return false;
 
     const destination = path.join(directory, `${key}.json`);
     const temporary = path.join(directory, `.${key}-${process.pid}-${Date.now()}.tmp`);

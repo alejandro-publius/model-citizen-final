@@ -12,7 +12,8 @@ import { fetchOsm } from "./osm.js";
 import { fetchSatellite, fetchStreetView } from "./streetview.js";
 import { runBlindVision } from "./vision.js";
 
-const SCHEMA_VERSION = 2;
+// Older live results embed unchecked model-authored letters.
+const SCHEMA_VERSION = 3;
 
 function shortLabel(query) {
   return String(query)
@@ -79,7 +80,10 @@ export async function analyzeIntersection(query, options = {}) {
     : { available: false, reason: sanitizeError(satelliteResult.reason) };
   const data = dataResult.status === "fulfilled"
     ? dataResult.value
-    : { crashes: [], reports311: [], warnings: [sanitizeError(dataResult.reason)] };
+    : {
+      crashes: [], reports311: [], availability: { crashes: false, reports311: false },
+      warnings: [sanitizeError(dataResult.reason)],
+    };
   const geometry = osmResult.status === "fulfilled"
     ? osmResult.value
     : { elements: [], warning: sanitizeError(osmResult.reason) };
@@ -136,11 +140,16 @@ export async function analyzeIntersection(query, options = {}) {
     stage: "CHECK",
     progress: 2,
     status: "complete",
-    message: `Checked ${data.crashes.length} crashes, ${data.reports311.length} relevant 311 reports, and ${legislative.records?.length || 0} legislative record${legislative.records?.length === 1 ? "" : "s"}.`,
+    message: [
+      data.availability.crashes ? `${data.crashes.length} crash records` : "Crash records unavailable",
+      data.availability.reports311 ? `${data.reports311.length} relevant 311 reports` : "311 unavailable",
+      `${legislative.records?.length || 0} legislative matches`,
+    ].join(" · "),
   });
 
   const fixes = mapFixes(findings);
   const summary = summarize(data.crashes, data.reports311, findings);
+  const availability = { ...data.availability, vision: !vision.skipped };
   emit({
     stage: "FIX",
     progress: 3,
@@ -152,8 +161,9 @@ export async function analyzeIntersection(query, options = {}) {
       location,
       civic,
       findings,
-      crashes: data.crashes.slice(0, 25),
-      reports311: data.reports311.slice(0, 25),
+      crashes: data.crashes,
+      reports311: data.reports311,
+      availability,
       fixes,
       summary,
       legislative: legislative.records?.slice(0, 3) || [],
@@ -171,6 +181,7 @@ export async function analyzeIntersection(query, options = {}) {
   });
 
   const warnings = [
+    advocacy.warning,
     ...(data.warnings || []).map(sanitizeError),
     ...(legislative.warnings || []).map(sanitizeError),
     streetResult.status === "rejected" ? sanitizeError(streetResult.reason) : null,
@@ -194,6 +205,7 @@ export async function analyzeIntersection(query, options = {}) {
     reported,
     fixes,
     summary,
+    availability,
     legislative,
     leaderboard,
     advocacy,
