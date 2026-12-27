@@ -6,7 +6,7 @@ import { fetchDataSF, fetchDistrictLeaderboard } from "./datasf.js";
 import { sanitizeError } from "./errors.js";
 import { mapFixes } from "./fixes.js";
 import { geocode } from "./geocode.js";
-import { generateLastMile } from "./lastmile.js";
+import { fallbackLastMile, generateLastMile } from "./lastmile.js";
 import { fetchLegislativeTrail } from "./legislative.js";
 import { fetchOsm } from "./osm.js";
 import { fetchSatellite, fetchStreetView } from "./streetview.js";
@@ -32,6 +32,23 @@ function summarize(crashes, reports311, findings) {
     confirmedCount: findings.filter((item) => item.status === "CONFIRMED").length,
     candidateCount: findings.filter((item) => item.status === "CANDIDATE").length,
   };
+}
+
+// Replay the recorded inputs with the current rules. The archived totals, links
+// and example testimony predate these checks and are not inputs to the UI.
+export function replaySample(sample) {
+  const { crashes, reports311, vision } = sample;
+  const { findings, reported } = corroborate(vision.observations, crashes, reports311);
+  const data = {
+    ...sample,
+    meta: { ...sample.meta, demo: true, cached: true },
+    availability: { crashes: true, reports311: true, vision: true },
+    findings,
+    reported,
+    fixes: mapFixes(findings),
+    summary: summarize(crashes, reports311, findings),
+  };
+  return { ...data, advocacy: fallbackLastMile(data) };
 }
 
 export async function analyzeIntersection(query, options = {}) {

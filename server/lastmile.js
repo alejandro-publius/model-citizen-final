@@ -67,7 +67,10 @@ function renderDraft(data, focus, followUp, generatedBy) {
     linkedCrashes && `${linkedCrashes} crash record${linkedCrashes === 1 ? "" : "s"}`,
     linkedReports && `${linkedReports} nearby 311 report${linkedReports === 1 ? "" : "s"}`,
   ].filter(Boolean).join(" and ");
-  if (focus) {
+  const sample = data.meta?.demo === true;
+  if (sample) {
+    observation = `This historical sample uses records from ${data.meta.generatedAt.slice(0, 10)}. The visual findings are illustrations. Current conditions need field verification.`;
+  } else if (focus) {
     const label = String(focus.hazard).trim().toLowerCase();
     const topic = HAZARDS.has(label) ? label : "a safety concern";
     observation = `The image review flagged ${topic} at the ${focus.zone} for field verification.`;
@@ -89,11 +92,12 @@ function renderDraft(data, focus, followUp, generatedBy) {
     FOLLOW_UPS[followUp],
     "Thank you for your time.",
   ].join("\n\n");
-  const post = `Please ask the City to review street safety at ${place}. ${FOLLOW_UPS[followUp]}`;
+  const post = `${sample ? "Historical sample · " : ""}Please ask the City to review street safety at ${place}. ${FOLLOW_UPS[followUp]}`;
   return { letter, post, generatedBy };
 }
 
 export function fallbackLastMile(data) {
+  if (data.meta?.demo === true) return renderDraft(data, null, "priorWork", "historical sample");
   const choices = focusOptions(data);
   const focus = choices.find((item) => data.fixes.some((fix) => fix.findingId === item.id)) || choices[0];
   return renderDraft(data, focus, "timeline", "deterministic fallback");

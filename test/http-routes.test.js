@@ -107,6 +107,30 @@ test("GET /api/analyze/stream in demo mode streams stage, result, and done event
     assert.match(text, /event: stage/);
     assert.match(text, /event: result/);
     assert.match(text, /event: done/);
+    assert.match(text, /illustrative findings from the historical sample/);
+  });
+});
+
+test("demo endpoints disclose a fixed example and keep its original timestamp", async () => {
+  await withServer(createApp({ demo: true }), async (base) => {
+    const sample = await (await fetch(`${base}/api/demo`)).json();
+    const result = await (await fetch(`${base}/api/analyze`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: "Somewhere else" }),
+    })).json();
+    assert.equal(result.meta.demo, true);
+    assert.equal(result.location.query, "16th St & Mission St");
+    assert.deepEqual(result.meta.telemetry, sample.meta.telemetry);
+    assert.ok(result.meta.telemetry.every((event) => event.at === sample.meta.generatedAt));
+    assert.match(result.meta.telemetry[0].message, /illustrative findings/);
+    assert.doesNotMatch(result.meta.telemetry[2].message, /grant-matched|funded/);
+    assert.equal(sample.summary.pedestrianCrashCount, 11);
+    assert.deepEqual(result.summary, sample.summary);
+    assert.deepEqual(result.advocacy, sample.advocacy);
+    assert.match(result.advocacy.letter, /historical sample.*2026-07-21.*illustrations/);
+    assert.match(result.advocacy.letter, /20 crash records.*5 street-related reports/);
+    assert.doesNotMatch(result.advocacy.letter, /as a San Francisco resident|eligible|SS4A/);
+    assert.match(result.advocacy.post, /^Historical sample/);
   });
 });
 
