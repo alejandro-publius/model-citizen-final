@@ -142,24 +142,24 @@ export function createCity(data) {
     remodeled.add(prop);
   });
 
-  let revealStartedAt = 0;
-  const hasFatalRecord = (data.summary?.fatalCount || 0) > 0;
+  // A proposed design cannot change the historical crash record.
+  if (data.summary?.fatalCount > 0) {
+    rim.material.color.setHex(0xb64c3e);
+    rim.material.emissive.setHex(0xb64c3e);
+    rim.material.emissiveIntensity = 0.18;
+  }
+  let revealStartedAt = null;
 
   return {
     root,
     today,
     remodeled,
-    setRemodeled(value) {
+    setRemodeled(value, { instant = false } = {}) {
       today.visible = !value;
       remodeled.visible = value;
       if (value) {
-        revealStartedAt = performance.now();
-        remodeled.children.forEach((child) => child.scale.setScalar(0.001));
-      }
-      if (hasFatalRecord) {
-        rim.material.color.setHex(value ? 0x3d8862 : 0xb64c3e);
-        rim.material.emissive.setHex(value ? 0x3d8862 : 0xb64c3e);
-        rim.material.emissiveIntensity = 0.18;
+        revealStartedAt = instant ? null : performance.now();
+        remodeled.children.forEach((child) => child.scale.setScalar(instant ? 1 : 0.001));
       }
     },
     animate(time) {
@@ -172,7 +172,7 @@ export function createCity(data) {
       remodeled.traverse((object) => {
         if (object.material?.emissiveIntensity) object.material.emissiveIntensity = 0.25 + Math.sin(time * 0.003) * 0.08;
       });
-      if (remodeled.visible) {
+      if (remodeled.visible && revealStartedAt !== null) {
         remodeled.children.forEach((child) => {
           const elapsed = time - revealStartedAt - child.userData.revealIndex * 350;
           const progress = THREE.MathUtils.clamp(elapsed / 420, 0, 1);
