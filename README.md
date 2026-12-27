@@ -18,12 +18,10 @@ Built for **OpenAI Build Week 2026**, track **Apps for Your Life**.
 
 ## Why it is different
 
-The product does not show an AI a scary crash history and ask it to find a matching
-problem. Stage 1 is firewalled: GPT-5.6 receives only four street-level images plus an
-optional north-up satellite view and must
-report only visible conditions in fixed street zones. Crash and 311 records are fetched
-separately and introduced afterward. The satellite view improves crossing-geometry
-coverage without revealing the location name or record history.
+The first model call receives up to four street-level images and an optional north-up
+satellite view. It must report only visible conditions in fixed street zones. Crash and 311 records are fetched
+separately and introduced afterward. The prompt omits the location name. Signs and
+landmarks in the images may still reveal the location.
 
 ```text
 intersection search
@@ -33,21 +31,25 @@ intersection search
     ├── CHECK  whole-word code matcher → CONFIRMED / CANDIDATE / REPORTED
     ├── FIX    deterministic cost + grant rules
     ├── ACT    GPT-5.6 selects a focus and question → editable drafts
-    └── Three.js real-street diorama → TODAY / PROPOSED
+    └── Three.js illustrative diorama → BASE MODEL / PROPOSED
 ```
 
-The server streams real stage completions over Server-Sent Events: counts appear only
-after the corresponding source or stage completes. The UI also exposes warnings rather
-than hiding partial-source failures.
+The live server streams stage completions over Server-Sent Events. The interface
+distinguishes live, cached and historical results. The internal label `CONFIRMED`
+appears as **Topic match**. A nearby crash in the same category cannot verify a
+specific image observation or establish a cause.
 
 ## Civic action and discovery
 
-- A point-in-polygon lookup against DataSF's current Supervisor Districts dataset resolves
-  the district and current officeholder. Contact details are linked to the official Board
-  roster. **Take action** lets you check the recipient, edit the letter and post, and
-  add your own experience and signature. The email link uses your edited text.
-  Edits stay in browser memory until another result loads or you leave the page.
+- A point-in-polygon lookup uses DataSF's Supervisor Districts dataset. Contact
+  details come from a local directory. Check the linked Board roster before use.
+  **Take action** lets you edit the letter and post. A live email draft uses the
+  edited letter and the matched address. A sample preview leaves the address blank.
   Model Citizen never sends a message.
+- Edits stay in the tab until a new result loads or you leave the page. The previous
+  brief and its actions disappear during a search. A failed or mismatched response
+  restores the previous brief and its edits with a warning. Replaying the same
+  historical demo preserves edits, even if you entered a different location.
 - A district leaderboard groups reversed street pairs under one canonical intersection
   and ranks returned injury-crash records with a published score: `12× fatal + 5× severe +
   2× pedestrian + crash count`. In judge mode, non-demo corners are visibly disabled;
@@ -55,17 +57,19 @@ than hiding partial-source failures.
 - The legislative paper trail uses the official Legistar API and shows file number,
   recorded status, action, and date. The product never interprets an empty match as proof
   that no City action occurred.
-- **Export postcard** captures the WebGL scene in TODAY and PROPOSED states and downloads
-  a 1600×1000 share card with evidence counts, official, interventions, and planning cost.
+- **Export postcard** downloads a 1600×1000 PNG with the base model and, when
+  available, the proposed changes at full size. Each price retains its units.
+  Image-only leads call for field review. An unavailable source is marked as such.
+  Without map geometry or WebGL 2 you can still read the evidence and edit drafts.
+  The model and export controls stay disabled.
 
-The 3D scene is data-derived rather than decorative: OSM polylines become rounded road
-segments, real footprints become extruded pastel buildings, and mapped crossing/signal
-nodes become street furniture. Findings use stable named zones, so a finding can anchor
-to the model even when image dimensions change.
+OSM polylines, footprints and mapped nodes supply the model's roads, buildings
+and street furniture. Dimensions and finding locations are approximate. Named
+zones locate findings, so they stay stable when image dimensions change.
 
-| TODAY | PROPOSED |
+| BASE MODEL | PROPOSED |
 | --- | --- |
-| ![3D digital twin of the intersection in its existing, TODAY state](docs/screenshot-3d-diorama.png) | ![Same 3D digital twin with the PROPOSED toggle on, showing funded interventions with cost and grant labels](docs/screenshot-proposed-fixes.png) |
+| ![Illustrative base model with topic matches and image-only findings](docs/screenshot-3d-diorama.png) | ![Proposed changes, planning estimates and a prompt for field review](docs/screenshot-proposed-fixes.png) |
 
 ## Judge mode — no keys required
 
@@ -76,11 +80,12 @@ DEMO_MODE=1 npm run dev
 
 Open [http://localhost:5173](http://localhost:5173). The app opens directly on a complete
 16th Street & Mission Street run with real DataSF, district, legislative, and OSM records
-refreshed on July 21, 2026. The fixture deliberately omits licensed Street View and
-satellite pixels; its visual
-findings and advocacy copy are clearly disclosed as a representative cached judge-mode
-response. Its historical sample wording predates the live draft controls described below.
-Check the current recipient and evidence before using it. The TODAY / PROPOSED toggle
+refreshed on July 21, 2026. The fixture omits licensed Street View and satellite
+pixels. Its visual observations are illustrative. The server recomputes links,
+counts and planning ideas from the recorded inputs and renders a labeled sample
+draft. For example, 11 of the 20 crash records involve pedestrians. The archived
+summary counted 10. The original JSON stays on file for comparison.
+Every demo search shows this one location. The BASE MODEL / PROPOSED toggle
 adds visible crosswalk, bulb-out, and protected-bike-lane geometry.
 
 ## Live setup
@@ -209,20 +214,15 @@ npm test
 npm run build
 ```
 
-Tests cover:
+The offline suite covers these behaviors.
 
-- projection displacement and coordinate orientation;
-- whole-word corroboration and reported-only records;
-- deterministic fix/cost/grant mapping;
-- cache rejection of empty payloads;
-- concurrent inferior payload protection;
-- completeness of the keyless judge fixture.
-- district point-in-polygon resolution and current-office contact routing;
-- canonical street-pair grouping and severity-weighted leaderboard ranking;
-- exact legislative matching and non-inaction disclosure;
-- satellite request/prompt isolation and postcard planning-cost totals;
-- real HTTP requests against the Express app: malformed-query rejection, per-IP rate
-  limiting, and forwarding a client's SSE disconnect into the analyzer's abort signal.
+- Projected locations, full-size export of proposals and the persistent fatal-crash marker.
+- Topic matches, record-only reports and separate counts for empty and unavailable sources.
+- Evidence-linked drafts, email previews without recipients and postcard estimates with units.
+- Cache identity, empty responses and concurrent writes with different amounts of evidence.
+- District contact routing, street-pair grouping, leaderboard rankings and legislative matching.
+- Image prompt isolation, rate limiting, query checks and HTTP disconnect handling.
+- Matching results to requests, malformed event data and the single POST fallback before progress.
 
 The live cache keys each file by the entire trimmed geocoding query. A hit requires
 the same query, a non-demo result and schema 4. Earlier prototypes used schema 3
@@ -247,7 +247,9 @@ server/                  Express API and analysis pipeline
   lastmile.js             bounded model selection and resident draft rendering
 web/src/
   App.jsx                 search, evidence brief, findings, advocacy UI
-  postcard.js            side-by-side 3D share-card exporter
+  analysis.js             streamed results and request matching
+  evidence.js             shared evidence checks and draft links
+  postcard.js             side-by-side 3D share-card exporter
   three/city.js           OSM-to-Three.js road/building renderer
   three/props.js          signals, zebra, RRFB, cushions, bulb-outs, bike lane
   three/orbit.js          hand-rolled pointer, wheel, and pinch camera
@@ -268,12 +270,25 @@ Concrete acceleration moments from the build session:
   orbit controls, and remodel prop layer as one cohesive Three.js system;
 - turned the known empty-response cache race into a scored, atomic best-payload-wins cache
   with regression tests;
-- exercised the actual browser scene in both TODAY and PROPOSED states, not only the unit
-  layer.
+- exercised both scene views in Chromium with and without reduced motion.
 
-The remodel reveal is deliberately staged: improvements pop into the miniature 350 ms
-apart with their intervention, cost, and grant labels, while fatal-crash locations shift
-from a restrained red base rim to green in the proposed state.
+## Browser review
+
+Run in demo mode with the checked-in sample. No API credentials are required.
+
+1. Open **Take action**, edit the letter and inspect the email link without
+   following it. The sample has no recipient and the body contains the edits.
+2. Search for another corner. Demo mode explains its limit and restores the
+   original location with the edits intact.
+3. Choose **Proposed** and immediately export. The PNG should show a crosswalk,
+   bulb-outs and a bike lane. Only the two linked ideas have cost estimates.
+   The interactive view remains on the proposal. Try a narrow viewport.
+4. Reload with WebGL 2 disabled or block the Diorama script. The editor and
+   evidence stay available. The model and postcard controls stay disabled.
+
+The reveal staggers proposals by 350 ms. Reduced motion disables the stagger
+and automatic orbit. The base rim retains the same historical crash signal
+in both models. A proposal gives no evidence of reduced future risk.
 
 ## API
 
