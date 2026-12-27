@@ -224,9 +224,12 @@ Tests cover:
 - real HTTP requests against the Express app: malformed-query rejection, per-IP rate
   limiting, and forwarding a client's SSE disconnect into the analyzer's abort signal.
 
-The cache scores payload completeness, serializes writes per intersection and writes
-atomically. Within the same schema it keeps the stronger payload. Live schema 3
-supersedes older cached drafts that permitted free-form model text.
+The live cache keys each file by the entire trimmed geocoding query. A hit requires
+the same query, a non-demo result and schema 4. Earlier prototypes used schema 3
+for unchecked letters. Old filenames are ignored and left on disk. The first live
+request for each intersection will run the analysis again. The historical demo
+fixture stays separate. Writes are atomic and serialized per key within a process.
+For the same query, mode and schema the cache keeps the fuller payload.
 
 ## Project structure
 

@@ -27,8 +27,8 @@ test("inferior concurrent payload cannot overwrite a complete result", async () 
 test("a new draft format replaces a fuller legacy entry and resists a downgrade", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "model-citizen-version-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const legacy = { location: {}, findings: [{ id: 1 }], meta: { schemaVersion: 2 } };
-  const current = { location: {}, meta: { schemaVersion: 3 } };
+  const legacy = { location: {}, findings: [{ id: 1 }], meta: { schemaVersion: 3 } };
+  const current = { location: {}, meta: { schemaVersion: 4 } };
   assert.equal(await writeCache("Test", legacy, directory), true);
   assert.equal(await writeCache("Test", current, directory), true);
   assert.equal(await writeCache("Test", legacy, directory), false);

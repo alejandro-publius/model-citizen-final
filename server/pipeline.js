@@ -12,8 +12,8 @@ import { fetchOsm } from "./osm.js";
 import { fetchSatellite, fetchStreetView } from "./streetview.js";
 import { runBlindVision } from "./vision.js";
 
-// Older live results embed unchecked model-authored letters.
-const SCHEMA_VERSION = 3;
+// An earlier prototype already used 3 for unchecked model-authored letters.
+const SCHEMA_VERSION = 4;
 
 function shortLabel(query) {
   return String(query)
@@ -47,7 +47,8 @@ export async function analyzeIntersection(query, options = {}) {
     telemetry.push(enriched);
     options.onProgress?.(enriched);
   };
-  if (cached?.meta?.schemaVersion === SCHEMA_VERSION) {
+  if (cached?.meta?.schemaVersion === SCHEMA_VERSION &&
+      cached.meta.demo === false && cached.location?.query === String(query).trim()) {
     emit({ stage: "ACT", progress: 4, status: "complete", message: "Loaded a complete cached intersection brief." });
     return { ...cached, meta: { ...cached.meta, cached: true, telemetry } };
   }

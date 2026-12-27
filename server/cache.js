@@ -1,14 +1,13 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const queues = new Map();
 
 export function cacheKey(query) {
-  return String(query || "intersection")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 80) || "intersection";
+  // Use all of the text sent to the geocoder. Truncating it or dropping
+  // punctuation can give two different streets the same file.
+  return createHash("sha256").update(String(query ?? "").trim()).digest("hex");
 }
 
 export function payloadScore(payload) {
@@ -39,11 +38,13 @@ export function writeCache(query, payload, directory = path.resolve(".cache")) {
     if (payloadScore(payload) === 0) return false;
     await mkdir(directory, { recursive: true });
     const existing = await readCache(query, directory);
-    // A fuller draft from an obsolete schema must not pin that entry forever.
+    // A rejected draft must not win the next write just because it has more rows.
     const oldVersion = existing?.meta?.schemaVersion ?? 0;
     const newVersion = payload.meta?.schemaVersion ?? 0;
+    const sameContext = existing?.location?.query === payload.location?.query &&
+      existing?.meta?.demo === payload.meta?.demo;
     if (existing && (oldVersion > newVersion ||
-        (oldVersion === newVersion && payloadScore(existing) >= payloadScore(payload)))) return false;
+        (oldVersion === newVersion && sameContext && payloadScore(existing) >= payloadScore(payload)))) return false;
 
     const destination = path.join(directory, `${key}.json`);
     const temporary = path.join(directory, `.${key}-${process.pid}-${Date.now()}.tmp`);
