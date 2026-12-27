@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sanitizeError } from "./errors.js";
-import { analyzeIntersection } from "./pipeline.js";
+import { analyzeIntersection, replaySample } from "./pipeline.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -18,13 +18,12 @@ const MAX_INTERSECTION_QUERY_LENGTH = 120;
 const INTERSECTION_QUERY_PATTERN = /^[A-Za-z0-9 .,'&@/-]+$/;
 
 async function samplePayload() {
-  const payload = JSON.parse(await readFile(samplePath, "utf8"));
+  const payload = replaySample(JSON.parse(await readFile(samplePath, "utf8")));
   return {
     ...payload,
     meta: {
       ...payload.meta,
-      demo: true,
-      cached: true,
+      telemetry: sampleTelemetry(payload),
       servedAt: new Date().toISOString(),
     },
   };
@@ -67,12 +66,12 @@ export function createSseConnection(request, response, {
 }
 
 function sampleTelemetry(payload) {
-  const at = new Date().toISOString();
+  const at = payload.meta.generatedAt;
   return [
-    { stage: "LOOK", progress: 1, status: "complete", message: `Loaded ${payload.vision?.observations?.length || 0} cached blind visual findings.`, at },
+    { stage: "LOOK", progress: 1, status: "complete", message: `Loaded ${payload.findings.length} illustrative findings from the historical sample.`, at },
     { stage: "CHECK", progress: 2, status: "complete", message: `Checked ${payload.crashes?.length || 0} crashes, ${payload.reports311?.length || 0} relevant 311 reports, and ${payload.legislative?.records?.length || 0} legislative records.`, at },
-    { stage: "FIX", progress: 3, status: "complete", message: `Loaded ${payload.fixes?.length || 0} grant-matched interventions.`, at },
-    { stage: "ACT", progress: 4, status: "complete", message: `Prepared an addressed letter for Supervisor ${payload.civic?.supervisor || "the district office"}.`, at },
+    { stage: "FIX", progress: 3, status: "complete", message: `Loaded ${payload.fixes.length} planning ideas for field review.`, at },
+    { stage: "ACT", progress: 4, status: "complete", message: "Loaded a sample letter. Check the district office and recipient.", at },
   ];
 }
 
@@ -190,9 +189,7 @@ export function createApp({ analyze = analyzeIntersection, demo = demoMode, rate
     try {
       if (demo) {
         const payload = await samplePayload();
-        const telemetry = sampleTelemetry(payload);
-        telemetry.forEach((event) => send("stage", event));
-        payload.meta.telemetry = telemetry;
+        payload.meta.telemetry.forEach((event) => send("stage", event));
         send("result", payload);
         send("done", { ok: true });
         end();

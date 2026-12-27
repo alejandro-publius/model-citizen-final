@@ -76,6 +76,10 @@ export async function fetchDataSF(location, fetchImpl = fetch) {
   return {
     crashes: crashesResult.status === "fulfilled" ? crashesResult.value : [],
     reports311: reportsResult.status === "fulfilled" ? reportsResult.value : [],
+    availability: {
+      crashes: crashesResult.status === "fulfilled",
+      reports311: reportsResult.status === "fulfilled",
+    },
     warnings: [
       crashesResult.status === "rejected" ? sanitizeError(crashesResult.reason) : null,
       reportsResult.status === "rejected" ? sanitizeError(reportsResult.reason) : null,

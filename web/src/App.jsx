@@ -1,12 +1,32 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import Diorama from "./three/Diorama.jsx";
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { requestBrief } from "./analysis.js";
+import { draftEmail, estimateLabel, prepareReview } from "./evidence.js";
 import { exportPostcard } from "./postcard.js";
 
+const Diorama = lazy(() => import("./three/Diorama.jsx"));
+
+// A failed renderer or bundle download must leave the brief and editor usable.
+class SceneBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onStatus("unavailable");
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 const STAGES = [
-  ["01", "LOOK", "GPT-5.6 blind visual survey"],
+  ["01", "LOOK", "Image-only visual survey"],
   ["02", "CHECK", "Independent crash + 311 evidence"],
-  ["03", "FIX", "Costed, grant-matched interventions"],
-  ["04", "ACT", "Resident letter ready to send"],
+  ["03", "FIX", "Planning ideas and estimates"],
+  ["04", "ACT", "Resident draft for review"],
 ];
 
 function Icon({ name }) {
@@ -30,7 +50,7 @@ function formatDate(value) {
 }
 
 function StreetReference({ items = [], satellite }) {
-  const [mode, setMode] = useState("street");
+  const [mode, setMode] = useState(items.some((item) => item.available && item.image) ? "street" : "satellite");
   const available = items.find((item) => item.available && item.image);
   const overhead = satellite?.available && satellite.image ? satellite : null;
   const selected = mode === "satellite" ? overhead : available;
@@ -51,8 +71,8 @@ function StreetReference({ items = [], satellite }) {
       <div className="placeholder-building right" />
       <div className="placeholder-road"><i /><i /><i /><i /></div>
       <div className="placeholder-copy">
-        <span>Judge-mode privacy fallback</span>
-        <small>Add a Google Street View key for live imagery</small>
+        <span>Illustrative street scene</span>
+        <small>Reference imagery unavailable</small>
       </div>
     </div>
   );
@@ -62,13 +82,13 @@ function FindingCard({ finding, fix }) {
   return (
     <article className="finding-card">
       <div className="finding-topline">
-        <span className={`status-pill ${finding.status.toLowerCase()}`}><i />{finding.status}</span>
+        <span className={`status-pill ${finding.status.toLowerCase()}`}><i />{finding.status === "CONFIRMED" ? "TOPIC MATCH" : "IMAGE ONLY"}</span>
         <span className="zone-tag">{finding.zone}</span>
       </div>
       <h3>{finding.hazard}</h3>
       <p>{finding.detail}</p>
       <div className="confidence-line">
-        <span>Vision confidence</span>
+        <span>Model self-rating</span>
         <div className="meter"><i style={{ width: `${Math.round((finding.confidence || 0) * 100)}%` }} /></div>
         <strong>{Math.round((finding.confidence || 0) * 100)}%</strong>
       </div>
@@ -78,10 +98,7 @@ function FindingCard({ finding, fix }) {
             <small>PROPOSED FIX</small>
             <strong>{fix.title}</strong>
           </div>
-          <div className="fix-price">
-            <b>{fix.cost}</b>
-            <span>{fix.grant}</span>
-          </div>
+          <div className="fix-price">{estimateLabel(fix)}</div>
         </div>
       )}
     </article>
@@ -108,89 +125,101 @@ export default function App() {
   const [query, setQuery] = useState("16th St & Mission St");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [sceneStatus, setSceneStatus] = useState("loading");
   const [remodeled, setRemodeled] = useState(false);
   const [panel, setPanel] = useState("findings");
+  const [draft, setDraft] = useState({ letter: "", post: "" });
   const [progress, setProgress] = useState(0);
   const [copied, setCopied] = useState("");
   const [telemetry, setTelemetry] = useState([]);
   const [exportStatus, setExportStatus] = useState("");
 
+  function showBrief(payload) {
+    setData(prepareReview(payload));
+    setQuery(payload.location.query);
+    setDraft({ letter: payload.advocacy?.letter || "", post: payload.advocacy?.post || "" });
+    setPanel("findings");
+    setCopied("");
+    setProgress(4);
+    setTelemetry(payload.meta?.telemetry || []);
+  }
+
   useEffect(() => {
-    fetch("/api/demo")
+    const controller = new AbortController();
+    fetch("/api/demo", { signal: controller.signal })
       .then((response) => {
-        if (!response.ok) throw new Error("Could not load the judge-mode sample.");
+        if (!response.ok) throw new Error("Could not load the historical sample.");
         return response.json();
       })
-      .then((payload) => { setData(payload); setProgress(4); setTelemetry(payload.meta?.telemetry || []); })
-      .catch((loadError) => setError(loadError.message))
-      .finally(() => setLoading(false));
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        if (payload?.meta?.demo !== true || !payload.location?.query) {
+          throw new Error("Could not identify the historical sample.");
+        }
+        showBrief(payload);
+      })
+      .catch((loadError) => {
+        if (!controller.signal.aborted) setError(loadError.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, []);
 
   const runAnalysis = async (event, overrideQuery) => {
-    event?.preventDefault();
+    event.preventDefault();
     const targetQuery = String(overrideQuery || query).trim();
-    if (!targetQuery) return;
+    if (loading || !targetQuery) return;
     setQuery(targetQuery);
     setLoading(true);
     setError("");
+    setNotice("");
     setProgress(0);
     setTelemetry([]);
+    setSceneStatus("loading");
+    setExportStatus("");
     setRemodeled(false);
     try {
-      const payload = await new Promise((resolve, reject) => {
-        const source = new EventSource(`/api/analyze/stream?query=${encodeURIComponent(targetQuery)}`);
-        let receivedEvent = false;
-        source.addEventListener("stage", (message) => {
-          receivedEvent = true;
-          const eventData = JSON.parse(message.data);
-          setProgress(eventData.progress || 0);
-          setTelemetry((events) => [...events, eventData].slice(-8));
-        });
-        source.addEventListener("warning", (message) => {
-          receivedEvent = true;
-          const warning = JSON.parse(message.data);
-          setTelemetry((events) => [...events, { stage: "NOTICE", status: "warning", message: warning.message, at: new Date().toISOString() }].slice(-8));
-        });
-        source.addEventListener("result", (message) => {
-          receivedEvent = true;
-          source.close();
-          resolve(JSON.parse(message.data));
-        });
-        source.addEventListener("analysis-error", (message) => {
-          receivedEvent = true;
-          source.close();
-          reject(new Error(JSON.parse(message.data).message));
-        });
-        source.onerror = async () => {
-          source.close();
-          if (receivedEvent) return reject(new Error("The analysis stream ended before the result arrived."));
-          try {
-            const response = await fetch("/api/analyze", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ query: targetQuery }),
-            });
-            const fallback = await response.json();
-            if (!response.ok) throw new Error(fallback.error || "Analysis failed.");
-            resolve(fallback);
-          } catch (fallbackError) {
-            reject(fallbackError);
-          }
-        };
+      const payload = await requestBrief(targetQuery, {
+        onEvent(type, update) {
+          if (type === "stage") setProgress(update.progress || 0);
+          const entry = type === "warning"
+            ? { stage: "NOTICE", status: "warning", message: update.message, at: new Date().toISOString() }
+            : update;
+          setTelemetry((events) => [...events, entry].slice(-8));
+        },
       });
-      setData(payload);
-      setProgress(4);
-      setTelemetry(payload.meta?.telemetry || []);
+      if (payload.meta.demo) {
+        if (data && !data.meta.demo) throw new Error("Only a historical sample was returned.");
+        setNotice(`Demo mode only shows the historical sample for ${payload.location.query}. No live analysis ran.`);
+        if (data?.location.query === payload.location.query) {
+          // Repeating a fixed demo must not erase a resident's edits.
+          setQuery(data.location.query);
+          setTelemetry(data.meta.telemetry || []);
+          setProgress(4);
+          return;
+        }
+      }
+      showBrief(payload);
     } catch (analysisError) {
-      setError(analysisError.message);
+      setTelemetry(data?.meta.telemetry || []);
+      setProgress(data ? 4 : 0);
+      const previous = data ? ` Showing the previous brief for ${locationTitle}.` : "";
+      setError(`${analysisError.message}${previous}`);
     } finally {
       setLoading(false);
     }
   };
 
   const copyText = async (value, key) => {
-    await navigator.clipboard.writeText(value);
-    setCopied(key);
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+    } catch {
+      setCopied(`failed-${key}`);
+    }
     window.setTimeout(() => setCopied(""), 1400);
   };
 
@@ -199,10 +228,15 @@ export default function App() {
     [data],
   );
   const latestCrash = data?.crashes?.[0];
+  const hasCrashes = Boolean(data?.crashes);
+  const hasReports = Boolean(data?.reports311);
+  const hasVision = Boolean(data?.findings);
+  const mapped = data?.geometry?.elements?.length || 0;
+  const sceneReady = mapped > 0 && sceneStatus === "ready";
+  const noPreview = !mapped || sceneStatus === "unavailable";
+  const mode = data?.meta.demo ? "HISTORICAL SAMPLE" : data?.meta.cached ? "CACHED ANALYSIS" : "LIVE ANALYSIS";
   const locationTitle = data?.location?.shortLabel || data?.location?.query || "16th St & Mission St";
-  const mailto = data?.civic?.email
-    ? `mailto:${data.civic.email}?subject=${encodeURIComponent(`Street safety request: ${locationTitle}`)}&body=${encodeURIComponent(data.advocacy?.letter || "")}`
-    : "";
+  const mailto = draftEmail(data, locationTitle, draft.letter);
 
   const downloadPostcard = async () => {
     setExportStatus("Preparing…");
@@ -233,18 +267,18 @@ export default function App() {
 
       <main id="top">
         <section className="hero">
-          <div className="eyebrow"><span>INDEPENDENT VISION</span><i /> <span>PUBLIC DATA</span><i /> <span>FUNDABLE FIXES</span></div>
+          <div className="eyebrow"><span>INDEPENDENT VISION</span><i /> <span>PUBLIC DATA</span><i /> <span>PLANNING IDEAS</span></div>
           <h1>See the street.<br /><em>Fund the fix.</em></h1>
-          <p className="hero-copy">Turn any San Francisco intersection into an evidence-backed safety plan — with an explorable 3D before-and-after.</p>
+          <p className="hero-copy">Explore public records for a San Francisco intersection, compare possible changes in 3D and draft a request for review.</p>
           <form className="search-form" onSubmit={runAnalysis}>
             <Icon name="search" />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="San Francisco intersection" placeholder="Try 16th St & Mission St" />
+            <input disabled={loading} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="San Francisco intersection" placeholder="Try 16th St & Mission St" />
             <button type="submit" disabled={loading}>{loading ? "Analyzing…" : "Analyze corner"}<Icon name="arrow" /></button>
           </form>
-          <div className="search-note"><Icon name="shield" /> GPT-5.6 sees imagery first. City records stay firewalled until corroboration.</div>
+          <div className="search-note"><Icon name="shield" /> Live image review receives images only. The sample uses illustrative findings.</div>
         </section>
 
-        {data?.leaderboard?.intersections?.length > 0 && (
+        {!loading && data?.leaderboard?.intersections?.length > 0 && (
           <section className="leaderboard-card" aria-labelledby="leaderboard-title">
             <div className="leaderboard-heading">
               <div><span>DISCOVER THE NEED</span><h2 id="leaderboard-title">Highest-priority corners in District {data.leaderboard.district}</h2></div>
@@ -278,7 +312,7 @@ export default function App() {
 
         {telemetry.length > 0 && (
           <section className="telemetry-feed" aria-live="polite">
-            <div><span className="pulse-dot" /><strong>LIVE PIPELINE</strong><small>Server-reported completions</small></div>
+            <div><span className="pulse-dot" /><strong>PIPELINE UPDATES</strong><small>{loading ? "Analysis in progress" : mode}</small></div>
             <ol>
               {telemetry.slice(-4).map((item, index) => (
                 <li className={item.status === "warning" ? "warning" : ""} key={`${item.at}-${index}`}><b>{item.stage}</b><span>{item.message}</span><time>{item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""}</time></li>
@@ -287,58 +321,99 @@ export default function App() {
           </section>
         )}
 
-        {error && <div className="error-banner">{error}</div>}
+        {error && <div className="error-banner" role="alert">{error}</div>}
+        {notice && <div className="notice-banner" role="status">{notice}</div>}
 
-        {data && (
+        {!loading && data && (
           <>
             <section className="location-heading">
               <div>
-                <span className="section-kicker">INTERSECTION BRIEF · {data.meta?.demo ? "JUDGE MODE" : "LIVE ANALYSIS"}</span>
+                <span className="section-kicker">INTERSECTION BRIEF · {mode}</span>
                 <h2>{locationTitle}</h2>
                 <p>Supervisor District {data.civic?.district || "—"} · San Francisco, California</p>
               </div>
               <div className="data-freshness">
-                <span className="fresh-dot" />
-                <div><strong>PUBLIC DATA LOADED</strong><small>DataSF + OpenStreetMap · {formatDate(data.meta?.generatedAt)}</small></div>
+                <div>
+                  <strong>{hasCrashes && hasReports ? "CRASH + 311 RECORDS CHECKED" : "INCOMPLETE PUBLIC RECORDS"}</strong>
+                  <small>Brief generated {formatDate(data.meta?.generatedAt)}</small>
+                </div>
               </div>
             </section>
 
             <section className="metric-grid" id="evidence">
-              <article className="metric danger"><small>RECORDED FATALITIES</small><strong>{data.summary?.fatalCount || 0}</strong><span>within 100 m in returned records</span></article>
-              <article className="metric"><small>INJURY CRASH RECORDS</small><strong>{data.summary?.crashCount || 0}</strong><span>{data.summary?.pedestrianCrashCount || 0} involving pedestrians</span></article>
-              <article className="metric"><small>VISUAL FINDINGS</small><strong>{data.findings?.length || 0}</strong><span>{data.summary?.confirmedCount || 0} independently confirmed</span></article>
-              <article className="metric accent"><small>PLANNED INVESTMENT</small><strong>{data.fixes?.length || 0}</strong><span>grant-matched street fixes</span></article>
+              <article className="metric danger">
+                <small>FATAL CRASH RECORDS</small><strong>{data.summary.fatalCount ?? "—"}</strong>
+                <span>{!hasCrashes ? "Crash records unavailable" : data.summary.fatalCount === null ? "Incomplete severity data" : "within 100 m in returned records"}</span>
+              </article>
+              <article className="metric">
+                <small>INJURY CRASH RECORDS</small><strong>{data.summary.crashCount ?? "—"}</strong>
+                <span>{!hasCrashes ? "Crash records unavailable" : data.summary.pedestrianCrashCount === null ? "Incomplete collision types" : `${data.summary.pedestrianCrashCount} involving pedestrians`}</span>
+              </article>
+              <article className="metric">
+                <small>VISUAL FINDINGS</small><strong>{data.findings?.length ?? "—"}</strong>
+                <span>{!hasVision ? "Image review unavailable" : data.summary.confirmedCount === null ? "Topic matches unavailable" : `${data.summary.confirmedCount} with a topic match`}</span>
+              </article>
+              <article className="metric accent">
+                <small>PLANNING IDEAS</small><strong>{data.fixes?.length ?? "—"}</strong>
+                <span>{data.fixes ? "subject to field review" : "Ideas unavailable"}</span>
+              </article>
             </section>
 
             <section className="workspace-card">
               <div className="workspace-toolbar">
-                <div className="view-title"><Icon name="layers" /><div><strong>THE CORNER, REBUILT</strong><small>Real OSM footprints · drag to orbit · scroll to zoom</small></div></div>
+                <div className="view-title"><Icon name="layers" /><div><strong>THE CORNER, REBUILT</strong><small>{sceneReady ? "Drag to orbit · scroll to zoom" : "Interactive 3D preview"}</small></div></div>
                 <div className="workspace-actions">
-                  <button className="postcard-button" onClick={downloadPostcard}><Icon name="download" />{exportStatus || "EXPORT POSTCARD"}</button>
+                  <button className="postcard-button" disabled={!sceneReady || exportStatus === "Preparing…"} onClick={downloadPostcard}><Icon name="download" />{exportStatus || "EXPORT POSTCARD"}</button>
                   <div className="remodel-control" role="group" aria-label="Street design view">
-                    <button className={!remodeled ? "selected" : ""} onClick={() => setRemodeled(false)}>TODAY</button>
-                    <button className={remodeled ? "selected proposed" : ""} onClick={() => setRemodeled(true)}><Icon name="spark" />PROPOSED</button>
+                    <button disabled={!sceneReady} aria-pressed={!remodeled} className={!remodeled ? "selected" : ""} onClick={() => setRemodeled(false)}>BASE MODEL</button>
+                    <button disabled={!sceneReady || !data.fixes?.length} aria-pressed={remodeled} className={remodeled ? "selected proposed" : ""} onClick={() => setRemodeled(true)}><Icon name="spark" />PROPOSED</button>
                   </div>
                 </div>
               </div>
-              <div className={`split-view ${remodeled ? "is-remodeled" : ""}`}>
+              <div className={`split-view ${noPreview ? "no-preview" : ""}`}>
                 <div className="reference-column">
                   <StreetReference items={data.streetview} satellite={data.satellite} />
                   <div className="source-caption"><span>A</span><div><strong>STREET-LEVEL VIEW</strong><small>Visual input is isolated from city records</small></div></div>
                 </div>
                 <div className="diorama-column">
-                  <Diorama ref={dioramaRef} data={data} remodeled={remodeled} />
-                  <div className={`scene-state ${remodeled ? "proposed" : ""}`}><i />{remodeled ? "FUNDED REMODEL" : "EXISTING CONDITIONS"}</div>
-                  <div className="orbit-hint">↔ DRAG TO EXPLORE</div>
-                  <div className="source-caption dark"><span>B</span><div><strong>3D DIGITAL TWIN</strong><small>{data.geometry?.elements?.length || 0} mapped street elements</small></div></div>
+                  {noPreview ? (
+                    <div className="scene-message" role="status">
+                      <strong>3D preview unavailable</strong>
+                      <p>{!mapped && "Map geometry unavailable. "}You can still review the evidence and edit your drafts below.</p>
+                    </div>
+                  ) : (
+                    <SceneBoundary onStatus={setSceneStatus}>
+                      <Suspense fallback={<div className="scene-message" role="status">Loading 3D preview…</div>}>
+                        <Diorama ref={dioramaRef} data={data} remodeled={remodeled} onStatus={setSceneStatus} />
+                      </Suspense>
+                    </SceneBoundary>
+                  )}
+                  {sceneReady && (
+                    <>
+                      <div className={`scene-state ${remodeled ? "proposed" : ""}`}><i />{remodeled ? "PROPOSED MODEL" : "BASE MODEL"}</div>
+                      <div className="orbit-hint">↔ DRAG TO EXPLORE</div>
+                      <div className="source-caption dark"><span>B</span><div><strong>ILLUSTRATIVE MODEL</strong><small>{mapped} mapped street elements</small></div></div>
+                    </>
+                  )}
                 </div>
               </div>
-              <div className="legend-bar">
-                <div><span className="legend-ring red" /> Confirmed hazard</div>
-                <div><span className="legend-ring amber" /> Visual candidate</div>
-                <div><span className="legend-block green" /> Funded intervention</div>
-                <p>{remodeled ? "Bright street props show the proposed, grant-matched fixes." : "Hazard rings are anchored to stable street zones, not fragile pixel coordinates."}</p>
-              </div>
+              {sceneReady && remodeled && (
+                <div className="fix-reveal-labels" aria-live="polite">
+                  {data.fixes.map((fix, index) => (
+                    <div className="fix-reveal-label" style={{ animationDelay: `${index * 350}ms` }} key={fix.id}>
+                      <b>+</b><span>{fix.title}</span><small>{estimateLabel(fix)}</small>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {sceneReady && (
+                <div className="legend-bar">
+                  <div><span className="legend-ring red" /> Topic match</div>
+                  <div><span className="legend-ring amber" /> Image only</div>
+                  {!!data.fixes?.length && <div><span className="legend-block green" /> Proposed intervention</div>}
+                  <p>{remodeled ? "Check site conditions, costs and funding eligibility." : "Rings show approximate zones. A topic match cannot establish cause."}</p>
+                </div>
+              )}
             </section>
 
             <section className="detail-grid">
@@ -351,20 +426,43 @@ export default function App() {
                   <div className="finding-list">
                     {(data.findings || []).map((finding) => <FindingCard key={finding.id} finding={finding} fix={fixesByFinding.get(finding.id)} />)}
                     {(data.reported || []).slice(0, 4).map((item) => <ReportedCard key={item.id} item={item} />)}
-                    {!data.findings?.length && <div className="empty-state">No visual claims were made. Configure Street View and OpenAI keys for a live blind survey.</div>}
+                    {!data.findings?.length && <div className="empty-state">{hasVision ? "The image review returned no visual findings." : "Image review unavailable."}</div>}
                   </div>
                 ) : (
                   <div className="letter-card">
-                    <div className="letter-heading"><div><span>READY TO SEND · DISTRICT {data.civic?.district || "—"}</span><h3>Letter to {data.civic?.supervisor ? `Supervisor ${data.civic.supervisor.split(" ").at(-1)}` : "your Supervisor"}</h3></div><button onClick={() => copyText(data.advocacy?.letter || "", "letter")}><Icon name="copy" />{copied === "letter" ? "Copied" : "Copy"}</button></div>
-                    <pre>{data.advocacy?.letter}</pre>
-                    {mailto && <a className="email-letter-button" href={mailto}><Icon name="mail" />Open addressed email to {data.civic.supervisor}</a>}
-                    <div className="social-post"><div><span>NEIGHBOR POST · {data.advocacy?.post?.length || 0}/280</span><button onClick={() => copyText(data.advocacy?.post || "", "post")}>{copied === "post" ? "Copied" : "Copy post"}</button></div><p>{data.advocacy?.post}</p></div>
+                    <div className="letter-heading">
+                      <div><span>{data.meta?.demo ? "SAMPLE DRAFT" : "REVIEW DRAFT"} · DISTRICT {data.civic?.district || "—"}</span>
+                        <h3>Letter to {data.civic?.supervisor ? `Supervisor ${data.civic.supervisor.split(" ").at(-1)}` : "your Supervisor"}</h3>
+                      </div>
+                      <button disabled={!draft.letter.trim()} onClick={() => copyText(draft.letter, "letter")}><Icon name="copy" />{copied === "letter" ? "Copied" : "Copy"}</button>
+                    </div>
+                    <p className="draft-note">
+                      {data.meta?.demo ? "This example uses illustrative claims. The email preview leaves the recipient blank. " : ""}
+                      Check the facts and recipient, add your own experience and sign in your own words.
+                      Edits stay in this tab until you load another result. Only your email app can send the letter.
+                    </p>
+                    {copied.startsWith("failed-") && <p role="alert">Clipboard unavailable. Select and copy the draft directly.</p>}
+                    <textarea aria-label="Letter draft" rows={16} value={draft.letter}
+                      onChange={(event) => setDraft({ ...draft, letter: event.target.value })} />
+                    {mailto && (
+                      <a className="email-letter-button" href={mailto}>
+                        <Icon name="mail" />
+                        {data.meta.demo ? "Preview sample in email" : `Open draft in email to ${data.civic.supervisor}`}
+                      </a>
+                    )}
+                    <div className="social-post">
+                      <div><span>NEIGHBOR POST · {draft.post.length}/280</span>
+                        <button disabled={!draft.post.trim()} onClick={() => copyText(draft.post, "post")}>{copied === "post" ? "Copied" : "Copy post"}</button>
+                      </div>
+                      <textarea aria-label="Neighbor post draft" rows={4} maxLength={280} value={draft.post}
+                        onChange={(event) => setDraft({ ...draft, post: event.target.value })} />
+                    </div>
                   </div>
                 )}
               </div>
 
               <aside className="evidence-panel">
-                <div className="aside-heading"><span>WHY THIS MATTERS</span><h3>Independent signals,<br />one urgent pattern.</h3></div>
+                <div className="aside-heading"><span>REVIEW THE EVIDENCE</span><h3>What supports this request?</h3></div>
                 {latestCrash && (
                   <article className="record-card fatal-record">
                     <div className="record-icon">!</div>
@@ -373,21 +471,26 @@ export default function App() {
                 )}
                 <article className="firewall-card">
                   <Icon name="shield" />
-                  <div><span>THE TRUST FIREWALL</span><p>GPT-5.6 inspected only street-level and satellite imagery. Crash, 311, district, legislative, and geometry records were introduced afterward.</p></div>
+                  <div><span>THE TRUST FIREWALL</span><p>{!hasVision
+                    ? "Image review was unavailable. No visual findings were used in the draft."
+                    : data.meta?.demo ? "This sample uses illustrative visual findings and recorded public data."
+                      : "The image review had no access to city records. A later topic match cannot establish a cause."}</p></div>
                 </article>
                 {data.civic && (
                   <article className="official-card">
-                    <span>YOUR CURRENT DISTRICT OFFICE</span>
+                    <span>DISTRICT OFFICE ON FILE</span>
                     <h4>Supervisor {data.civic.supervisor}</h4>
                     <p>District {data.civic.district} · {data.civic.phone}</p>
-                    <small>District data verified {formatDate(data.civic.dataAsOf)}</small>
-                    <div><a href={data.civic.rosterUrl} target="_blank" rel="noreferrer">Official roster <Icon name="external" /></a>{mailto && <a href={mailto}>Draft email <Icon name="mail" /></a>}</div>
+                    <small>District record as of {formatDate(data.civic.dataAsOf)}</small>
+                    <div><a href={data.civic.rosterUrl} target="_blank" rel="noreferrer">Official roster <Icon name="external" /></a></div>
                   </article>
                 )}
                 <div className="source-list">
-                  <div><span className="source-logo ds">SF</span><div><strong>DataSF</strong><small>{data.crashes?.length || 0} crash · {data.reports311?.length || 0} relevant 311 records</small></div><b>LIVE</b></div>
-                  <div><span className="source-logo osm">◇</span><div><strong>OpenStreetMap</strong><small>Roads, buildings, signals, crossings</small></div><b>ODbL</b></div>
-                  <div><span className="source-logo ai">✦</span><div><strong>OpenAI</strong><small>{data.meta?.model || "gpt-5.6"} blind survey + writing</small></div><b>AI</b></div>
+                  <div><span className="source-logo ds">SF</span><div><strong>DataSF</strong><small>
+                    {hasCrashes ? `${data.crashes.length} crash records` : "Crash records unavailable"} · {hasReports ? `${data.reports311.length} relevant 311 reports` : "311 unavailable"}
+                  </small></div><b>{data.meta?.demo ? "SAMPLE" : data.meta?.cached ? "CACHED" : "SF"}</b></div>
+                  <div><span className="source-logo osm">◇</span><div><strong>OpenStreetMap</strong><small>{mapped ? "Roads, buildings, signals, crossings" : "Map geometry unavailable"}</small></div><b>ODbL</b></div>
+                  <div><span className="source-logo ai">✦</span><div><strong>Draft source</strong><small>{data.meta?.demo ? "Historical sample" : data.advocacy?.generatedBy === "deterministic fallback" ? "Default selection" : "Model-selected focus"} · editable text</small></div><b>ACT</b></div>
                 </div>
                 <section className="paper-trail">
                   <div className="paper-trail-heading"><span>LEGISLATIVE PAPER TRAIL</span><b>{data.legislative?.records?.length || 0} MATCHES</b></div>
@@ -402,7 +505,7 @@ export default function App() {
                   <em>{data.legislative?.disclosure}</em>
                 </section>
                 {data.warnings?.length > 0 && <div className="warning-stack"><span>TRANSPARENCY NOTICES</span>{data.warnings.map((warning, index) => <p key={`${warning}-${index}`}>{warning}</p>)}</div>}
-                <button className="action-button" onClick={() => setPanel("letter")}>Open ready-to-send letter <Icon name="arrow" /></button>
+                <button className="action-button" onClick={() => setPanel("letter")}>Review and edit drafts <Icon name="arrow" /></button>
               </aside>
             </section>
           </>

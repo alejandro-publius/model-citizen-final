@@ -143,7 +143,7 @@ function buildOpenAiClient(capturedCalls, { gate } = {}) {
           };
         }
         return {
-          output_text: JSON.stringify({ letter: "Test letter.", post: "Test post." }),
+          output_text: JSON.stringify({ findingId: null, followUp: "timeline" }),
           model: "gpt-5.6-sol",
         };
       },
@@ -206,12 +206,14 @@ test("blind Stage-1 vision call receives no crash, 311, legislative, civic, OSM,
   assert.doesNotMatch(blindPayload, /supervisor/i);
 
   // Contrast: Stage 4 (advocacy) is intentionally NOT firewalled -- it runs
-  // after corroboration and legitimately needs this data to write a grounded
+  // after corroboration and can use record excerpts to plan a grounded
   // letter. Confirming it DOES see the sentinel rules out a mock that is
   // simply disconnected from the pipeline.
   const lastmileCall = calls.find((call) => typeof call.input === "string");
   assert.ok(lastmileCall, "the advocacy stage must have been called");
   assert.match(lastmileCall.input, new RegExp(sentinels.crashSentinel));
+  assert.equal(result.advocacy.generatedBy, "gpt-5.6-sol");
+  assert.doesNotMatch(result.advocacy.letter, new RegExp(sentinels.crashSentinel));
 });
 
 test("corroboration (CHECK stage) cannot run before the blind vision stage resolves", async (t) => {

@@ -4,11 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js 20+](https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white)](package.json)
 
-Type any San Francisco intersection. GPT-5.6 surveys street-level and north-up satellite
-imagery behind a blind-data firewall; crash, 311, district, and legislative records then
-corroborate the result. The real street is rebuilt as an explorable 3D miniature, one
-toggle applies priced grant-matched fixes, and an addressed resident letter opens in the
-correct Supervisor's email channel.
+Type any San Francisco intersection. GPT-5.6 surveys available street-level and satellite
+imagery without seeing city records. Model Citizen compares its observations with nearby
+crash and 311 records, then shows the district office and legislative history. Residents
+can explore a 3D street model, preview priced interventions and edit a draft before
+opening it in their own email app.
 
 ![Model Citizen judge-mode result for 16th St & Mission St: evidence metrics, the LOOK/CHECK/FIX/ACT pipeline feed, and the intersection brief](docs/screenshot-intersection-result.png)
 
@@ -18,12 +18,10 @@ Built for **OpenAI Build Week 2026**, track **Apps for Your Life**.
 
 ## Why it is different
 
-The product does not show an AI a scary crash history and ask it to find a matching
-problem. Stage 1 is firewalled: GPT-5.6 receives only four street-level images plus an
-optional north-up satellite view and must
-report only visible conditions in fixed street zones. Crash and 311 records are fetched
-separately and introduced afterward. The satellite view improves crossing-geometry
-coverage without revealing the location name or record history.
+The first model call receives up to four street-level images and an optional north-up
+satellite view. It must report only visible conditions in fixed street zones. Crash and 311 records are fetched
+separately and introduced afterward. The prompt omits the location name. Signs and
+landmarks in the images may still reveal the location.
 
 ```text
 intersection search
@@ -32,20 +30,26 @@ intersection search
     ├── LOOK   GPT-5.6 blind vision pass (images only)
     ├── CHECK  whole-word code matcher → CONFIRMED / CANDIDATE / REPORTED
     ├── FIX    deterministic cost + grant rules
-    ├── ACT    GPT-5.6 addressed resident letter + social post
-    └── Three.js real-street diorama → TODAY / PROPOSED
+    ├── ACT    GPT-5.6 selects a focus and question → editable drafts
+    └── Three.js illustrative diorama → BASE MODEL / PROPOSED
 ```
 
-The server streams real stage completions over Server-Sent Events: counts appear only
-after the corresponding source or stage completes. The UI also exposes warnings rather
-than hiding partial-source failures.
+The live server streams stage completions over Server-Sent Events. The interface
+distinguishes live, cached and historical results. The internal label `CONFIRMED`
+appears as **Topic match**. A nearby crash in the same category cannot verify a
+specific image observation or establish a cause.
 
 ## Civic action and discovery
 
-- A point-in-polygon lookup against DataSF's current Supervisor Districts dataset resolves
-  the district and current officeholder. Contact details are linked to the official Board
-  roster, the letter names the Supervisor, and **Open addressed email** creates a populated
-  `mailto:` draft.
+- A point-in-polygon lookup uses DataSF's Supervisor Districts dataset. Contact
+  details come from a local directory. Check the linked Board roster before use.
+  **Take action** lets you edit the letter and post. A live email draft uses the
+  edited letter and the matched address. A sample preview leaves the address blank.
+  Model Citizen never sends a message.
+- Edits stay in the tab until a new result loads or you leave the page. The previous
+  brief and its actions disappear during a search. A failed or mismatched response
+  restores the previous brief and its edits with a warning. Replaying the same
+  historical demo preserves edits, even if you entered a different location.
 - A district leaderboard groups reversed street pairs under one canonical intersection
   and ranks returned injury-crash records with a published score: `12× fatal + 5× severe +
   2× pedestrian + crash count`. In judge mode, non-demo corners are visibly disabled;
@@ -53,17 +57,19 @@ than hiding partial-source failures.
 - The legislative paper trail uses the official Legistar API and shows file number,
   recorded status, action, and date. The product never interprets an empty match as proof
   that no City action occurred.
-- **Export postcard** captures the WebGL scene in TODAY and PROPOSED states and downloads
-  a 1600×1000 share card with evidence counts, official, interventions, and planning cost.
+- **Export postcard** downloads a 1600×1000 PNG with the base model and, when
+  available, the proposed changes at full size. Each price retains its units.
+  Image-only leads call for field review. An unavailable source is marked as such.
+  Without map geometry or WebGL 2 you can still read the evidence and edit drafts.
+  The model and export controls stay disabled.
 
-The 3D scene is data-derived rather than decorative: OSM polylines become rounded road
-segments, real footprints become extruded pastel buildings, and mapped crossing/signal
-nodes become street furniture. Findings use stable named zones, so a finding can anchor
-to the model even when image dimensions change.
+OSM polylines, footprints and mapped nodes supply the model's roads, buildings
+and street furniture. Dimensions and finding locations are approximate. Named
+zones locate findings, so they stay stable when image dimensions change.
 
-| TODAY | PROPOSED |
+| BASE MODEL | PROPOSED |
 | --- | --- |
-| ![3D digital twin of the intersection in its existing, TODAY state](docs/screenshot-3d-diorama.png) | ![Same 3D digital twin with the PROPOSED toggle on, showing funded interventions with cost and grant labels](docs/screenshot-proposed-fixes.png) |
+| ![Illustrative base model with topic matches and image-only findings](docs/screenshot-3d-diorama.png) | ![Proposed changes, planning estimates and a prompt for field review](docs/screenshot-proposed-fixes.png) |
 
 ## Judge mode — no keys required
 
@@ -74,10 +80,12 @@ DEMO_MODE=1 npm run dev
 
 Open [http://localhost:5173](http://localhost:5173). The app opens directly on a complete
 16th Street & Mission Street run with real DataSF, district, legislative, and OSM records
-refreshed on July 21, 2026. The fixture deliberately omits licensed Street View and
-satellite pixels; its visual
-findings and advocacy copy are clearly disclosed as a representative cached judge-mode
-response. The API still exercises the full product shape, and the TODAY / PROPOSED toggle
+refreshed on July 21, 2026. The fixture omits licensed Street View and satellite
+pixels. Its visual observations are illustrative. The server recomputes links,
+counts and planning ideas from the recorded inputs and renders a labeled sample
+draft. For example, 11 of the 20 crash records involve pedestrians. The archived
+summary counted 10. The original JSON stays on file for comparison.
+Every demo search shows this one location. The BASE MODEL / PROPOSED toggle
 adds visible crosswalk, bulb-out, and protected-bike-lane geometry.
 
 ## Live setup
@@ -105,7 +113,7 @@ DEMO_MODE=1 npm start
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DEMO_MODE` | No | `1` serves the complete sample for every analysis request |
-| `OPENAI_API_KEY` | Live AI only | Blind vision pass and advocacy writing |
+| `OPENAI_API_KEY` | Live AI only | Blind vision pass and draft planning |
 | `OPENAI_MODEL` | No | Defaults to `gpt-5.6` |
 | `GOOGLE_MAPS_KEY` | Live vision only | Four Street View headings + one Maps Static satellite image |
 | `DATASF_APP_TOKEN` | No | Optional Socrata token for higher public-data limits |
@@ -121,21 +129,36 @@ implementation. The docs state that `gpt-5.6` is the family alias routing to the
 `gpt-5.6-sol`; the app intentionally uses the alias and keeps it configurable through
 `OPENAI_MODEL`. Both AI stages use the Responses API with low reasoning effort:
 
-- **Stage 1:** four street-level inputs and optional north-up satellite context plus the
-  blind site-survey prompt. No location name,
-  crash record, complaint, or OSM tag is included.
-- **Stage 4:** the already-corroborated findings, up to 25 crash and 25 311 record excerpts,
-  up to 3 legislative matches, the record summary, fixes, costs, grants, civic contact, and
-  location are supplied for the letter and social post. Stage 4 is not firewalled: it runs
-  after corroboration and intentionally has full context to write a grounded letter.
+- **Stage 1** receives up to four street-level inputs, optional north-up satellite
+  context and the blind site-survey prompt. No location name, crash record, complaint
+  or OSM tag is included.
+- **Stage 4** receives eligible findings, proposed fixes, source availability, the record
+  summary, up to 25 crash and 25 311 excerpts and up to 3 legislative matches. It selects
+  one eligible finding ID (or `null` when none exist) and one question about timing,
+  accessibility or prior work. The server rejects extra fields and unknown selections.
 
 Both model stages retry malformed JSON once with a narrow correction instruction, then
 fall back without crashing. Record-only evidence remains visible as `REPORTED` even when
 Street View or the blind pass is unavailable.
 
-If either key is missing or an AI request fails, geometry and public records remain
-available, visual claims are omitted, and a deterministic grounded letter fallback is
-used. The UI never invents a successful AI result in live mode.
+### How live drafts use evidence
+
+The server writes both drafts from fixed text. When any finding has a topic match,
+the model chooses among those findings. Otherwise it can choose an image-only lead.
+It cannot insert prose or sign for a resident. Only recognized hazard
+labels appear in the draft. Other image findings are identified by zone. The server
+counts the complete returned records, distinguishes a failed query from zero results,
+and checks the selected finding's linked rows before naming a proposed fix, planning
+cost or possible grant. Image-only leads ask for field review.
+
+When model selection fails, the default planner uses the same rendering rules.
+Topic matches cannot establish the cause of a collision, prove an image observation
+or establish grant eligibility. A person still needs to check the underlying records
+and current site conditions.
+
+Run `node --test test/lastmile-grounding.test.js` for offline examples with invented
+claims, unrelated funding requests, missing sources and a match beyond the model's
+record excerpt. These tests check draft behavior using synthetic model replies.
 
 Official reference: [Using GPT-5.6](https://developers.openai.com/api/docs/guides/model-guidance?model=gpt-5.6).
 
@@ -191,23 +214,22 @@ npm test
 npm run build
 ```
 
-Tests cover:
+The offline suite covers these behaviors.
 
-- projection displacement and coordinate orientation;
-- whole-word corroboration and reported-only records;
-- deterministic fix/cost/grant mapping;
-- cache rejection of empty payloads;
-- concurrent inferior payload protection;
-- completeness of the keyless judge fixture.
-- district point-in-polygon resolution and current-office contact routing;
-- canonical street-pair grouping and severity-weighted leaderboard ranking;
-- exact legislative matching and non-inaction disclosure;
-- satellite request/prompt isolation and postcard planning-cost totals;
-- real HTTP requests against the Express app: malformed-query rejection, per-IP rate
-  limiting, and forwarding a client's SSE disconnect into the analyzer's abort signal.
+- Projected locations, full-size export of proposals and the persistent fatal-crash marker.
+- Topic matches, record-only reports and separate counts for empty and unavailable sources.
+- Evidence-linked drafts, email previews without recipients and postcard estimates with units.
+- Cache identity, empty responses and concurrent writes with different amounts of evidence.
+- District contact routing, street-pair grouping, leaderboard rankings and legislative matching.
+- Image prompt isolation, rate limiting, query checks and HTTP disconnect handling.
+- Matching results to requests, malformed event data and the single POST fallback before progress.
 
-The cache scores payload completeness, serializes writes per intersection, writes
-atomically, and will not replace a stronger existing payload with an empty or thinner one.
+The live cache keys each file by the entire trimmed geocoding query. A hit requires
+the same query, a non-demo result and schema 4. Earlier prototypes used schema 3
+for unchecked letters. Old filenames are ignored and left on disk. The first live
+request for each intersection will run the analysis again. The historical demo
+fixture stays separate. Writes are atomic and serialized per key within a process.
+For the same query, mode and schema the cache keeps the fuller payload.
 
 ## Project structure
 
@@ -222,10 +244,12 @@ server/                  Express API and analysis pipeline
   fixes.js               intervention, cost, and grant rules
   osm.js                  Overpass client with fallback
   cache.js                non-empty, best-payload-wins JSON cache
-  lastmile.js             GPT-5.6 letter plus grounded fallback
+  lastmile.js             bounded model selection and resident draft rendering
 web/src/
   App.jsx                 search, evidence brief, findings, advocacy UI
-  postcard.js            side-by-side 3D share-card exporter
+  analysis.js             streamed results and request matching
+  evidence.js             shared evidence checks and draft links
+  postcard.js             side-by-side 3D share-card exporter
   three/city.js           OSM-to-Three.js road/building renderer
   three/props.js          signals, zebra, RRFB, cushions, bulb-outs, bike lane
   three/orbit.js          hand-rolled pointer, wheel, and pinch camera
@@ -246,12 +270,25 @@ Concrete acceleration moments from the build session:
   orbit controls, and remodel prop layer as one cohesive Three.js system;
 - turned the known empty-response cache race into a scored, atomic best-payload-wins cache
   with regression tests;
-- exercised the actual browser scene in both TODAY and PROPOSED states, not only the unit
-  layer.
+- exercised both scene views in Chromium with and without reduced motion.
 
-The remodel reveal is deliberately staged: improvements pop into the miniature 350 ms
-apart with their intervention, cost, and grant labels, while fatal-crash locations shift
-from a restrained red base rim to green in the proposed state.
+## Browser review
+
+Run in demo mode with the checked-in sample. No API credentials are required.
+
+1. Open **Take action**, edit the letter and inspect the email link without
+   following it. The sample has no recipient and the body contains the edits.
+2. Search for another corner. Demo mode explains its limit and restores the
+   original location with the edits intact.
+3. Choose **Proposed** and immediately export. The PNG should show a crosswalk,
+   bulb-outs and a bike lane. Only the two linked ideas have cost estimates.
+   The interactive view remains on the proposal. Try a narrow viewport.
+4. Reload with WebGL 2 disabled or block the Diorama script. The editor and
+   evidence stay available. The model and postcard controls stay disabled.
+
+The reveal staggers proposals by 350 ms. Reduced motion disables the stagger
+and automatic orbit. The base rim retains the same historical crash signal
+in both models. A proposal gives no evidence of reduced future risk.
 
 ## API
 
@@ -264,8 +301,8 @@ from a restrained red base rim to green in the proposed state.
 
 ## Credits and license
 
-All code here is original and built during OpenAI Build Week. The OSM-derived 3D remodel
-layer is original to Model Citizen.
+The original Model Citizen demo was built during OpenAI Build Week. The resident draft
+controls were added later. The OSM-derived 3D remodel layer is original to Model Citizen.
 
 OpenStreetMap data is © OpenStreetMap contributors, ODbL. DataSF records are provided by
 the City and County of San Francisco. Street View content remains subject to Google's
